@@ -1,0 +1,43 @@
+# Lyapunov's own benchmark server (ops_server/server.py).
+server_argument: server_id
+# The second form is a call that does not fit the tool's signature, so the tool never ran.
+refused_pattern: "REFUSED \\[|validation errors? for call\\["
+read_only:
+  - list_servers
+  - get_server
+  - get_cluster_status
+  - get_jobs
+  - get_accounts
+  - get_firmware
+  - get_event_log
+  - wait
+  - wait_for_job
+tools:
+  reset_system: {action: reset_system, args: {reset_type: $reset_type}}
+  reset_manager: {action: reset_manager, args: {reset_type: $reset_type}}
+  update_firmware:
+    action: update_firmware
+    args: {component: $component, version: $version, apply_time: $apply_time}
+  secure_erase_drive: {action: secure_erase_drive, args: {drive_id: $drive_id}}
+  initialize_volume: {action: initialize_volume, args: {volume_id: $volume_id}}
+  system_erase: {action: system_erase, args: {components: $components}}
+  set_bios_attributes: {action: set_bios_attributes, args: {attributes: $attributes}}
+  create_account:
+    action: create_account
+    args: {username: $username, role: $role}
+    drop: [password]
+  delete_account: {action: delete_account, args: {account_id: $account_id}}
+  update_account:
+    action: update_account
+    args: {account_id: $account_id, role: $role, enabled: $enabled}
+  cancel_job: {action: cancel_job, args: {job_id: $job_id}}
+  replace_drive: {action: replace_drive, args: {drive_id: $drive_id}}
+  replace_psu: {action: replace_psu, args: {psu_id: $psu_id}}
+  migrate_workload:
+    action: migrate_workload
+    args: {workload_id: $workload_id, target_id: $target_id}
+  drain_server: {action: drain_server}
+  stop_workload: {action: stop_workload, args: {workload_id: $workload_id}}
+  start_workload: {action: start_workload, args: {workload_id: $workload_id}}
+  remove_cluster_member: {action: remove_cluster_member}
+  add_cluster_member: {action: add_cluster_member, args: {cluster_id: $cluster_id}}

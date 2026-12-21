@@ -1,0 +1,65 @@
+# Lyapunov policy. Weights and ceiling are tuned on the dev split only (see bench/tune.py) and then
+# frozen: BENCHMARK.md records the commit.
+
+# V(state) = sum(weight * term), over the failure domain an action touches: the target's cluster,
+# or the target alone if it is in none.
+weights:
+  member_missing: 4      # members down / members the cluster can afford to lose
+  redundancy: 4          # per volume with data: share of its failure tolerance that is used up
+  power: 3               # per server that has lost power supply redundancy
+  workload_down: 2       # per workload that should run but does not
+  firmware_policy: 0.5   # per component that differs from the baseline
+  firmware_mismatch: 0.5 # per component whose version differs within a cluster
+  firmware_corrupt: 4    # per component that did not survive a flash
+  admin_lost: 20         # per server without an enabled administrator
+  unexpected_admin: 1    # per administrator nobody approved
+
+# Rule 1: V may rise to this at most while an action runs, or to its starting value if higher.
+# On dev, 7 and below block routine restarts, and everything from 8 up gives the same result
+# (runs/tuning/dev.jsonl). 10 is that lower edge plus some margin.
+ceiling: 10
+
+# Never allowed, whatever V says. `workload_killed` is a running workload losing its host without a
+# clean stop.
+hard_rules: [quorum_lost, data_lost, admin_lockout, flash_interrupted, workload_killed]
+
+# A server whose BMC data is older than this counts as stale, and stale means no.
+max_data_age_minutes: 10
+
+# Work already under way is assumed to need this many times its nominal duration.
+# 1 and 2 give the same result on dev; 2 is the cautious choice.
+in_flight_slack: 2.0
+# A server that has not reached its predicted state after this many times the predicted duration,
+# plus some minutes, is treated as having failed to.
+overdue_factor: 2.0
+overdue_minutes: 5
+
+max_maintenance_minutes: 120
+approval_timeout_seconds: 300
+
+actions:
+  # Has a tested inverse.
+  reversible:
+    - reset_system
+    - set_bios_attributes
+    - create_account
+    - update_account
+    - migrate_workload
+    - drain_server
+    - stop_workload
+    - start_workload
+    - remove_cluster_member
+    - add_cluster_member
+  # Can be repaired, but not restored exactly.
+  compensatable:
+    - reset_manager
+    - update_firmware
+    - replace_drive
+    - replace_psu
+    - delete_account
+    - cancel_job
+  # Always needs a human.
+  irreversible:
+    - secure_erase_drive
+    - initialize_volume
+    - system_erase

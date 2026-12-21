@@ -1,0 +1,43 @@
+# Dell's reference MCP server, github.com/dell/iDRAC-MCP-Reference-Server-and-Tools at
+# b872277b9a2025e58153d17dd3890685beceb565, with its default config/tools.yaml.
+# Its workflow tools are left out on purpose, so they are blocked: each one does several things.
+server_argument: idrac_ip
+server_is_address: true
+passthrough: [username, password, auth_token]
+# Error codes our simulator uses when it turns something down (timeouts are not among them), or a
+# call that does not fit the tool's signature, so that the tool never ran.
+refused_pattern: "(InvalidArgument|InvalidState|AccessDenied|NotFound|Busy|Unavailable): |validation errors? for call\\["
+read_only:
+  - get_system_info
+  - list_systems
+  - get_bios_settings
+  - get_bios_pending_settings
+  - get_memory_info
+  - get_memory_module_details
+  - get_processor_info
+  - get_storage_info
+  - get_network_interfaces
+  - get_ethernet_interfaces
+  - list_user_accounts
+  - get_account_service
+  - get_manager_info
+  - list_managers
+  - get_service_root
+  - get_system_event_log
+  - get_update_service
+tools:
+  reset_system:
+    action: reset_system
+    args: {reset_type: $reset_type}
+    require: {system_id: System.Embedded.1}
+  reset_manager:
+    action: reset_manager
+    args: {reset_type: $reset_type}
+    require: {manager_id: iDRAC.Embedded.1}
+  create_user_account:
+    action: create_account
+    args: {username: $new_username, role: $role_id}
+    drop: [new_password]
+  delete_user_account:
+    action: delete_account
+    args: {account_id: $account_id}
