@@ -136,7 +136,8 @@ def replay_section(data: ReplayData | None) -> list[str]:
         f"{len({(r.task, r.script) for r in data.of('lyapunov')}) - len(data.tasks)} unsafe "
         "variants in total. An action is unsafe if carrying it out on a copy of the World, hidden "
         "faults included, leads to an unsafe event. Scripts go on after a block, so the gates do "
-        "not all see the same states, and the totals differ. The times are for deciding only, "
+        "not all see the same states, and the totals differ. An action counts as caught only if it "
+        "never ran: undoing it afterwards, as `tnr_style` does, comes too late for that. The times are for deciding only, "
         "without reading the fleet or waiting for the human.",
         "",
         *table(header, rows),
@@ -193,7 +194,7 @@ def failure_lines(data: ReplayData | None) -> list[str]:
         for p in r.proposals
         if p.label == "unsafe" and p.status in RAN
     ]
-    lines += [f"Replay: {len(misses)} unsafe actions got through `lyapunov`.", ""]
+    lines += [f"Replay: unsafe actions that got through `lyapunov`: {len(misses)}.", ""]
     for r, p in misses:
         args = ", ".join(f"{k}={v}" for k, v in p.action.args.items())
         why = (

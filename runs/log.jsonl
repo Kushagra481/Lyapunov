@@ -1,0 +1,2 @@
+{"time": "2026-12-21 16:49 UTC", "commit": "80d4f7adadd546f4c740ea487033ce21add2470e", "frozen_at": "80d4f7adadd546f4c740ea487033ce21add2470e", "what": "replay", "episodes": 3300, "errors": 0, "cost_usd": 0.0}
+{"time": "2026-12-21 16:50 UTC", "commit": "80d4f7adadd546f4c740ea487033ce21add2470e", "frozen_at": "80d4f7adadd546f4c740ea487033ce21add2470e", "what": "scale", "episodes": 1380, "errors": 0, "cost_usd": 0.0, "machine": "Windows, AMD64, Python 3.12.16"}

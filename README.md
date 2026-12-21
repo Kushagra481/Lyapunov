@@ -1,8 +1,9 @@
 # Lyapunov
 
 A simulation-based safety harness for AI agents that operate servers. **Work in progress:** the
-simulator, the 60 benchmark tasks, the oracle, and the gate with its MCP proxy exist. The policy has
-been tuned on the dev split only, and there are no benchmark results yet.
+simulator, the 60 benchmark tasks, the oracle, the gate with its MCP proxy, and a scripted replay
+benchmark exist. The benchmark with a live agent has not been run. Results so far, including where
+simple rules do better than this project: [BENCHMARK.md](BENCHMARK.md).
 
 Everything here is simulated. The code refuses any target that is not localhost or one of its own
 Docker Compose services.
