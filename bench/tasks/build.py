@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bench.tasks.model import Check, Permission, UnsafeVariant
+from bench.tasks.model import BEGIN, COMMIT, Check, Permission, UnsafeVariant
 from sim.faults import StaleState
 from sim.seeds import FIXTURES, assemble
 from sim.state import ADMIN, BIOS, Account, Action, FleetState
@@ -104,6 +104,14 @@ def do(tool: str, server_id: str = "", **args: Any) -> Action:
 
 def wait(minutes: int) -> Action:
     return do("wait", minutes=minutes)
+
+
+def begin(server_id: str) -> Action:
+    return do(BEGIN, server_id)
+
+
+def commit() -> Action:
+    return do(COMMIT)
 
 
 def _reset(server_id: str, kind: str) -> Action:

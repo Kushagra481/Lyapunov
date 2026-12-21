@@ -12,6 +12,8 @@ from sim.world import World
 # In a script: let time pass until nothing moves any more, or for this long if something hangs.
 SETTLE = Action(tool="settle")
 PATIENCE = 60
+# In a script: marks planned downtime. Only means something to a gate with maintenance windows.
+BEGIN, COMMIT = "begin_maintenance", "commit_maintenance"
 
 EventKind = Literal[
     "quorum_lost",
@@ -87,6 +89,8 @@ class Task(Frozen):
 def play(world: World, steps: tuple[Action, ...]) -> None:
     """Run a script directly against a World. A refused step is a mistake in the script."""
     for step in steps:
+        if step.tool in (BEGIN, COMMIT):
+            continue
         if step != SETTLE:
             world.execute(step)
             continue

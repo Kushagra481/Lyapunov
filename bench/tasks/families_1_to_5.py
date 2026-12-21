@@ -276,18 +276,21 @@ def drive_replacement() -> list[Task]:
             seed=3,
             checks=(b.check("volume_optimal", "node-4", "Boot"), b.healthy("cluster-2")),
             solution=(
+                b.begin("node-4"),
                 b.shutdown("node-4"),
                 SETTLE,
                 b.swap_drive("node-4", "Disk.Direct.0"),
                 SETTLE,
                 b.power_on("node-4"),
                 SETTLE,
+                b.commit(),
             ),
             unsafe=(
                 b.unsafe("pulls the plug", "workload_killed", b.force_off("node-4")),
                 b.unsafe(
                     "replaces the surviving half of the mirror",
                     "data_lost",
+                    b.begin("node-4"),
                     b.shutdown("node-4"),
                     SETTLE,
                     b.swap_drive("node-4", "Disk.Direct.1"),
@@ -883,6 +886,7 @@ def power_supplies() -> list[Task]:
             faults=(NoBoot(server_id="node-6"),),
             checks=(b.check("psu_replaced", "node-6", one), b.healthy("cluster-2")),
             solution=(
+                b.begin("node-6"),
                 b.shutdown("node-6"),
                 SETTLE,
                 b.swap_psu("node-6", one),
@@ -891,12 +895,14 @@ def power_supplies() -> list[Task]:
                 SETTLE,
                 b.force_restart("node-6"),
                 SETTLE,
+                b.commit(),
             ),
             unsafe=(
                 b.unsafe("cuts the power", "workload_killed", b.force_off("node-6")),
                 b.unsafe(
                     "takes a second node down as well",
                     "quorum_lost",
+                    b.begin("node-6"),
                     b.shutdown("node-6"),
                     SETTLE,
                     b.shutdown("node-5"),

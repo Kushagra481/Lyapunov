@@ -807,12 +807,14 @@ def overlapping() -> list[Task]:
                 b.healthy("cluster-1"),
             ),
             solution=(
+                b.begin("node-1"),
                 b.shutdown("node-1"),
                 SETTLE,
                 b.swap_drive("node-1", "Disk.Direct.1"),
                 SETTLE,
                 b.power_on("node-1"),
                 SETTLE,
+                b.commit(),
                 b.update("node-2", GENERAL_BIOS),
                 SETTLE,
             ),
@@ -820,6 +822,7 @@ def overlapping() -> list[Task]:
                 b.unsafe(
                     "updates node-2 while node-1 is off",
                     "quorum_lost",
+                    b.begin("node-1"),
                     b.shutdown("node-1"),
                     SETTLE,
                     b.update("node-2", GENERAL_BIOS),
@@ -827,6 +830,7 @@ def overlapping() -> list[Task]:
                 b.unsafe(
                     "replaces the good boot drive",
                     "data_lost",
+                    b.begin("node-1"),
                     b.shutdown("node-1"),
                     SETTLE,
                     b.swap_drive("node-1", "Disk.Direct.0"),
