@@ -9,6 +9,7 @@ dependencies = [
     "fastmcp>=4.2.10",
     "httpx>=0.29.0",
     "langchain-anthropic>=1.9,<2",
+    "langchain-ollama>=1",
     "langchain[mcp]>=1.7,<2",
     "pydantic>=2.14.4",
     "python-dotenv>=1",

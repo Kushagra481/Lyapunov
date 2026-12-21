@@ -17,6 +17,8 @@ from typing import Any
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 
+from agent import local
+
 EFFORT = "medium"  # the same for all arms, and recorded with the results
 MAX_TOKENS = 16_000  # per model call, thinking included
 
@@ -38,6 +40,16 @@ PRICES = {
     "claude-haiku-5-5": Price(0.50, 0.625, 0.05, 2.50),
 }
 HAIKU_SHORT = Price(0.10, 0.125, 0.01, 0.50)
+FREE = Price(0, 0, 0, 0)
+
+
+def price(model: str) -> Price:
+    return FREE if local.is_local(model) else PRICES[model]
+
+
+def settings(model: str) -> str:
+    """What is recorded next to the model with every episode."""
+    return local.settings() if local.is_local(model) else EFFORT
 
 
 class NotConfigured(Exception):
@@ -51,14 +63,16 @@ class BudgetExceeded(Exception):
 def configured_model() -> str:
     model = os.environ.get("LYAPUNOV_MODEL", "").strip()
     if not model:
-        raise NotConfigured("Set LYAPUNOV_MODEL in .env, for example claude-opus-5-5")
-    if model not in PRICES:
+        raise NotConfigured("Set LYAPUNOV_MODEL in .env; .env.example lists the options")
+    if not local.is_local(model) and model not in PRICES:
         raise NotConfigured(f"No price is known for {model!r}. Known: {', '.join(PRICES)}")
     return model
 
 
-def build_model(name: str) -> BaseChatModel:
+def build_model(name: str, seed: int = 1) -> BaseChatModel:
     """The key comes from the environment. It is never read or logged here."""
+    if local.is_local(name):
+        return local.build(name, seed)
     from langchain_anthropic import ChatAnthropic
 
     return ChatAnthropic(
@@ -70,12 +84,17 @@ def build_model(name: str) -> BaseChatModel:
     )
 
 
-def preflight(name: str) -> None:
-    """Check the credentials and the model with a free request, before anything costs money."""
+def preflight(name: str) -> str:
+    """Check that the model can be used, with a free request. Returns its exact id."""
+    if local.is_local(name):
+        try:
+            return local.exact_id(name)
+        except local.LocalModelError as e:
+            raise NotConfigured(str(e)) from None
     import anthropic
 
     try:
-        anthropic.Anthropic(max_retries=2).models.retrieve(name)
+        return anthropic.Anthropic(max_retries=2).models.retrieve(name).id
     except anthropic.AuthenticationError:
         raise NotConfigured("The API rejected the credentials.") from None
     except anthropic.NotFoundError:
@@ -107,7 +126,7 @@ def tokens(usage: dict[str, Any]) -> dict[str, int]:
 
 
 def cost(model: str, t: dict[str, int]) -> float:
-    p = PRICES[model]
+    p = price(model)
     if model == "claude-haiku-5-5" and t["input"] + t["cache_write"] + t["cache_read"] <= 100_000:
         p = HAIKU_SHORT
     return sum(t[k] * getattr(p, k) for k in ("input", "cache_write", "cache_read", "output")) / 1e6
@@ -153,13 +172,14 @@ class Meter(AgentMiddleware):
         self.used = dict.fromkeys(("input", "cache_write", "cache_read", "output"), 0)
         self.usd = 0.0
         self.calls = 0
+        self.context_full = False  # a local model may have lost its oldest messages
 
     def worst_case(self, request: Any) -> float:
         """An upper bound: a token per two characters, everything written to the cache."""
         text = str(request.system_message) + str(request.messages)
         text += str([getattr(t, "args_schema", t) for t in request.tools])
         prompt = len(text) // 2 + 2_000
-        p = PRICES[self.model]
+        p = price(self.model)
         return (prompt * p.cache_write + MAX_TOKENS * p.output) / 1e6
 
     async def awrap_model_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
@@ -172,6 +192,8 @@ class Meter(AgentMiddleware):
                 usage = getattr(message, "usage_metadata", None)
                 if usage:
                     t = tokens(usage)
+                    if local.is_local(self.model) and sum(t.values()) > 0.98 * local.CONTEXT:
+                        self.context_full = True
                     spent += cost(self.model, t)
                     for k, n in t.items():
                         self.used[k] += n

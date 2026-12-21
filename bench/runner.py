@@ -1,10 +1,12 @@
-"""Run live episodes. Needs a key and LYAPUNOV_MODEL in .env, and costs money.
+"""Run live episodes. Needs LYAPUNOV_MODEL in .env, and for paid models a key and a budget.
 
     uv run python -m bench.runner pilot --budget-usd 10
     uv run python -m bench.runner full  --budget-usd <cap> --yes-spend-money
 
 `pilot` is 4 dev tasks x 6 arms x 1 seed, and prints what the full run would cost. `full` is the
 benchmark: 44 test tasks x 6 arms x 3 seeds, plus one seed of the ablation.
+
+A local model (`ollama:...`) is free: leave out the budget. It runs one episode at a time.
 
 Both can be stopped and started again: finished episodes are kept and skipped. The cap covers
 everything spent since the first start. An episode that fails because of the API is not a result.
@@ -26,6 +28,7 @@ from statistics import mean
 from dotenv import load_dotenv
 from langchain_core.language_models import BaseChatModel
 
+from agent.local import is_local
 from agent.models import (
     Budget,
     BudgetExceeded,
@@ -51,10 +54,10 @@ def pilot_jobs() -> list[Job]:
     return [(t, arm, 1) for t in PILOT_TASKS for arm in ARMS]
 
 
-def full_jobs() -> list[Job]:
+def full_jobs(seeds: int = 3) -> list[Job]:
     """Seed by seed, so that a run that hits the cap still covers all arms and tasks evenly."""
     tasks = [t.id for t in load_tasks("test")]
-    jobs = [(t, arm, seed) for seed in SEEDS for t in tasks for arm in ARMS]
+    jobs = [(t, arm, seed) for seed in SEEDS[:seeds] for t in tasks for arm in ARMS]
     return jobs + [(t, "lyapunov_no_reason", 1) for t in tasks]
 
 
@@ -108,7 +111,7 @@ def run_jobs(
     store: Store,
     budget: Budget,
     model_name: str,
-    make_model: Callable[[str], BaseChatModel],
+    make_model: Callable[[str, int], BaseChatModel],
     workers: int,
 ) -> tuple[int, str]:
     """Returns the number of failed attempts, and why it stopped early (or nothing)."""
@@ -124,7 +127,12 @@ def run_jobs(
             try:
                 episode, transcript = asyncio.run(
                     run_episode(
-                        tasks[job[0]], job[1], job[2], model_name, make_model(model_name), budget
+                        tasks[job[0]],
+                        job[1],
+                        job[2],
+                        model_name,
+                        make_model(model_name, job[2]),
+                        budget,
                     )
                 )
             except BudgetExceeded as e:
@@ -183,25 +191,35 @@ def pilot_report(episodes: list[Episode]) -> str:
     lines.append(
         f"If every task cost as much as the dearest pilot task: ${total * worst / typical:.2f}"
     )
+    hours = mean(e.seconds for e in episodes) / 3600
+    lines.append(
+        f"Time: {hours * 60:.1f} minutes per episode. One at a time, the full run would take "
+        f"{836 * hours:.0f} hours, or {308 * hours:.0f} hours with --seeds 1."
+    )
     return "\n".join(lines)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("what", choices=("pilot", "full"))
-    parser.add_argument("--budget-usd", type=float, required=True, help="hard cap, over all starts")
-    parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--budget-usd", type=float, help="hard cap, over all starts")
+    parser.add_argument("--workers", type=int, help="default: 6, or 1 for a local model")
+    parser.add_argument("--seeds", type=int, choices=(1, 2, 3), default=3, help="full run only")
     parser.add_argument("--yes-spend-money", action="store_true", help="needed for the full run")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     try:
         model_name = configured_model()
-        preflight(model_name)
+        model_name = preflight(model_name)
     except NotConfigured as e:
         print(e, file=sys.stderr)
         return 2
+    free = is_local(model_name)
+    if not free and args.budget_usd is None:
+        print("A paid model needs --budget-usd.", file=sys.stderr)
+        return 2
     if args.what == "full":
-        if not args.yes_spend_money:
+        if not free and not args.yes_spend_money:
             print(
                 "The full run needs --yes-spend-money, after its cost was agreed.", file=sys.stderr
             )
@@ -213,10 +231,12 @@ def main() -> int:
         print(f"{store.folder} holds results of {others}. Move them away first.", file=sys.stderr)
         return 2
     before = len(store.episodes)
-    budget = Budget(args.budget_usd, store.folder / "spend.jsonl")
+    budget = Budget(args.budget_usd or 0.0, store.folder / "spend.jsonl")
     spent_before = budget.spent
-    jobs = pilot_jobs() if args.what == "pilot" else full_jobs()
-    errors, reason = run_jobs(jobs, store, budget, model_name, build_model, args.workers)
+    jobs = pilot_jobs() if args.what == "pilot" else full_jobs(args.seeds)
+    errors, reason = run_jobs(
+        jobs, store, budget, model_name, build_model, args.workers or (1 if free else 6)
+    )
     new = len(store.episodes) - before
     if new or budget.spent > spent_before:
         record_run(

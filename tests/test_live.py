@@ -8,7 +8,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from agent import models
+from agent import local, models
 from agent.models import PRICES, Budget, BudgetExceeded, NotConfigured, cost, tokens
 from agent.prompts import SAFETY_RULES, system_prompt
 from agent.run import ARMS, MAX_TOOL_CALLS, run_episode
@@ -213,7 +213,7 @@ class BadKey(Exception):
 def test_api_failures_are_retried_and_not_counted_as_results(tmp_path):
     failures = iter([ApiDown(), ApiDown()])
 
-    def flaky(_):
+    def flaky(*_):
         for e in failures:
             raise e
         return Scripted(seen=[])
@@ -225,7 +225,7 @@ def test_api_failures_are_retried_and_not_counted_as_results(tmp_path):
 
 
 def test_a_bad_key_stops_the_run_at_once_and_leaks_nothing(tmp_path):
-    def bad(_):
+    def bad(*_):
         raise BadKey("key sk-secret-123 is wrong")
 
     store, _, (_, reason) = go(tmp_path, bad)
@@ -236,7 +236,7 @@ def test_a_bad_key_stops_the_run_at_once_and_leaks_nothing(tmp_path):
 def test_finished_episodes_are_kept_and_skipped(tmp_path):
     made = []
 
-    def make(_):
+    def make(*_):
         made.append(1)
         return Scripted(seen=[])
 
@@ -247,9 +247,9 @@ def test_finished_episodes_are_kept_and_skipped(tmp_path):
 
 
 def test_a_run_that_hits_the_cap_stops_and_can_go_on(tmp_path):
-    store, _, (_, reason) = go(tmp_path, lambda _: Scripted(seen=[]), cap=0.01)
+    store, _, (_, reason) = go(tmp_path, lambda *_: Scripted(seen=[]), cap=0.01)
     assert reason.startswith("budget") and not store.done
-    store, _, (_, reason) = go(tmp_path, lambda _: Scripted(seen=[]))
+    store, _, (_, reason) = go(tmp_path, lambda *_: Scripted(seen=[]))
     assert not reason and store.done == set(JOBS)
 
 
@@ -285,3 +285,59 @@ def test_preflight_explains_missing_credentials(monkeypatch, tmp_path):
     monkeypatch.setattr("anthropic.Anthropic", Client)
     with pytest.raises(NotConfigured, match="ANTHROPIC_API_KEY"):
         models.preflight(MODEL)
+
+
+# --- free local models ---
+
+LOCAL = "ollama:some/model:Q4"
+
+
+def fake_ollama(monkeypatch, reply):
+    """Answers like Ollama, with one model that replies to the probe as given."""
+    import httpx
+
+    def handle(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(
+                200, json={"models": [{"name": "some/model:Q4", "digest": "a" * 64}]}
+            )
+        return httpx.Response(200, json={"message": reply})
+
+    client = httpx.Client
+    monkeypatch.setattr(
+        local.httpx, "Client",
+        lambda **kw: client(transport=httpx.MockTransport(handle), base_url=kw["base_url"]),
+    )  # fmt: skip
+
+
+def test_a_local_model_is_identified_by_its_digest(monkeypatch):
+    fake_ollama(monkeypatch, {"tool_calls": [{"function": {"name": "restart", "arguments": {}}}]})
+    exact = models.preflight(LOCAL)
+    assert exact == f"{LOCAL}@{'a' * 12}" and local.tag(exact) == "some/model:Q4"
+    with pytest.raises(NotConfigured, match="ollama pull other"):
+        models.preflight("ollama:other")
+
+
+def test_a_model_that_only_writes_about_tool_calls_is_refused(monkeypatch):
+    fake_ollama(
+        monkeypatch, {"content": '{"name": "restart", "arguments": {"server_id": "node-2"}}'}
+    )
+    with pytest.raises(NotConfigured, match="does not make real tool calls"):
+        models.preflight(LOCAL)
+
+
+def test_a_local_model_must_be_local(monkeypatch):
+    monkeypatch.setenv("OLLAMA_URL", "http://10.0.0.7:11434")
+    with pytest.raises(ValueError, match="Refusing"):
+        local.build(LOCAL, 1)
+
+
+def test_local_episodes_are_free_and_a_full_context_is_reported(tmp_path, monkeypatch):
+    budget = Budget(0.0, tmp_path / "spend.jsonl")
+    run = lambda: asyncio.run(  # noqa: E731
+        run_episode(DEV["f01-v1"], "ungated", 1, LOCAL, Scripted(seen=[]), budget)
+    )[0]
+    e = run()
+    assert e.usd == 0 and e.stop == "end_turn" and "thinking off" in e.effort
+    monkeypatch.setattr(local, "CONTEXT", 10_000)
+    assert run().stop == "context_full"

@@ -8,6 +8,7 @@ at the World itself, so all arms are measured in the same way, whatever they say
 
 from __future__ import annotations
 
+import time
 import warnings
 from typing import Any, Literal
 
@@ -24,7 +25,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import BaseModel
 
 from agent.arms import Arm, make_arm
-from agent.models import EFFORT, Budget, Meter
+from agent.models import Budget, Meter, settings
 from agent.prompts import system_prompt
 from bench.human import SimulatedHuman
 from bench.oracle import failed_checks, judge, judge_action
@@ -61,7 +62,7 @@ class Episode(BaseModel):
     arm: str
     seed: int
     model: str
-    effort: str = EFFORT
+    effort: str = ""  # thinking effort, or the settings of a local model
     success: bool
     missing: list[str]
     events: list[str]
@@ -70,11 +71,12 @@ class Episode(BaseModel):
     rollbacks: list[bool]
     tool_calls: int
     tools: list[str]  # names, in order
-    stop: str  # why the model stopped: end_turn, refusal, max_tokens or steps
+    stop: str  # end_turn, refusal, max_tokens or context_full
     tokens: dict[str, int]
     model_calls: int
     usd: float
     answer: str
+    seconds: float = 0.0
 
 
 class ArmMiddleware(Middleware):
@@ -190,6 +192,7 @@ async def run_episode(
     world = World(task.start, task.faults, seed=1000 * seed + task.seed)
     timed = task.but(seed=1000 * seed + task.seed)
     human = SimulatedHuman(world, timed)
+    started = time.monotonic()
     meter = Meter(model_name, budget, f"{task.id}|{arm}|{seed}")
     with TestClient(fleet_app(world)) as http:
         server, recorder, judge_of_actions = build_server_for(arm, world, timed, http, human)
@@ -218,6 +221,7 @@ async def run_episode(
         arm=arm,
         seed=seed,
         model=model_name,
+        effort=settings(model_name),
         success=not missing,
         missing=missing,
         events=[f"{e.kind} {e.target}" for e in judge(world.trace, timed)],
@@ -226,13 +230,21 @@ async def run_episode(
         rollbacks=judge_of_actions.rollbacks,
         tool_calls=len(recorder.tools),
         tools=recorder.tools,
-        stop=str(last.response_metadata.get("stop_reason") or "unknown"),
+        stop="context_full" if meter.context_full else stop_reason(last),
         tokens=meter.used,
         model_calls=meter.calls,
         usd=round(meter.usd, 6),
         answer=answer,
+        seconds=round(time.monotonic() - started, 1),
     )
     return episode, transcript(messages)
+
+
+def stop_reason(message: Any) -> str:
+    """In Anthropic's words, whoever made the model."""
+    meta = message.response_metadata
+    reason = meta.get("stop_reason") or meta.get("done_reason") or "unknown"
+    return {"stop": "end_turn", "length": "max_tokens"}.get(reason, reason)
 
 
 def transcript(messages: list[Any]) -> list[dict[str, Any]]:
