@@ -21,7 +21,7 @@ PATTERNS = (
     "lyapunov/policy.yaml",
     "lyapunov/mappings/*.yaml",
     "sim/*.py",
-    "agent/arms.py",
+    "agent/*.py",
     "bench/oracle.py",
     "bench/human.py",
     "bench/tasks/*.py",

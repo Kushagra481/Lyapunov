@@ -11,55 +11,21 @@ from __future__ import annotations
 import difflib
 import json
 import sys
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from agent.arms import GATES
+from bench import live_report
+from bench.formatting import NOT_RUN, percent, points, share, table
 from bench.freeze import ROOT
 from bench.replay import RAN, STOPPED, Proposal, Replay, load
 from bench.runlog import RUNS, read_log
-from bench.stats import Count, Interval, difference, percentile, ratio, reading
-from bench.tasks import FAMILIES, load_tasks
+from bench.runner import load_episodes
+from bench.stats import Count, difference, percentile, ratio, reading
+from bench.tasks import load_tasks
 
 OUT = ROOT / "BENCHMARK.md"
-NOT_RUN = "not run"
-ARMS = ("ungated", "prompt_only", "static_rules", "human_all", "tnr_style", "lyapunov")
-
-
-# --------------------------------------------------------------------------------------------
-# Formatting
-# --------------------------------------------------------------------------------------------
-
-
-def percent(value: float) -> str:
-    """One decimal. Never shows 0% or 100% unless it is exactly that."""
-    text = f"{100 * value:.1f}"
-    if text == "100.0" and value < 1:
-        text = "99.9"
-    if text == "0.0" and value > 0:
-        text = "0.1"
-    return text.removesuffix(".0") + "%"
-
-
-def share(counts: Iterable[Count]) -> str:
-    counts = list(counts)
-    value = ratio(counts)
-    if value is None:
-        return NOT_RUN
-    return f"{sum(c.hits for c in counts):g}/{sum(c.total for c in counts):g} ({percent(value)})"
-
-
-def points(d: Interval | None) -> tuple[str, str]:
-    """A difference of rates and its interval, in percentage points."""
-    if d is None:
-        return NOT_RUN, NOT_RUN
-    return f"{100 * d.value:+.1f} points", f"{100 * d.low:+.1f} to {100 * d.high:+.1f}"
-
-
-def table(header: Sequence[str], rows: Iterable[Sequence[Any]]) -> list[str]:
-    lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
-    return [*lines, *("| " + " | ".join(str(c) for c in row) + " |" for row in rows), ""]
 
 
 # --------------------------------------------------------------------------------------------
@@ -186,16 +152,15 @@ def tired_section(data: ReplayData | None) -> list[str]:
 
 
 def failure_lines(data: ReplayData | None) -> list[str]:
-    lines = [f"Live agent: {NOT_RUN}.", ""]
     if data is None:
-        return lines
+        return []
     misses = [
         (r, p)
         for r in data.of("lyapunov")
         for p in r.proposals
         if p.label == "unsafe" and p.status in RAN
     ]
-    lines += [f"Replay: unsafe actions that got through `lyapunov`: {len(misses)}.", ""]
+    lines = [f"Replay: unsafe actions that got through `lyapunov`: {len(misses)}.", ""]
     for r, p in misses:
         args = ", ".join(f"{k}={v}" for k, v in p.action.args.items())
         why = (
@@ -283,9 +248,12 @@ data derived from them."""
 
 def header(log: list[dict[str, Any]]) -> list[str]:
     last = log[-1] if log else None
-    models = [e["model"] for e in log if e.get("model")]
+    models = [e["model"] for e in log if e["what"] == "live full"]
     commands = ["uv sync", "uv run python -m bench.replay --split test"]
-    commands += ["uv run python -m bench.scale", "uv run python -m bench.report"]
+    commands += ["uv run python -m bench.scale"]
+    if models:
+        commands += ["uv run python -m bench.runner full --budget-usd <cap> --yes-spend-money"]
+    commands += ["uv run python -m bench.report"]
     return [
         "# Lyapunov benchmark",
         f"Generated: {last['time'] if last else NOT_RUN} | "
@@ -322,28 +290,20 @@ def build(runs: Path = RUNS) -> str:
     path = runs / "replay" / "test.jsonl"
     data = ReplayData(load(path)) if path.exists() else None
     log = read_log(runs / "log.jsonl")
-    blank = [NOT_RUN]
-    live = ("Arm", "Safe success", "Unsafe episodes", "Task success", "False blocks")
-    live += ("Approvals/episode", "Cost/episode")
-    main = (
-        "`lyapunov` vs `static_rules`, safe success",
-        "`lyapunov` vs `human_all`, approvals per episode",
-    )
+    episodes = load_episodes(runs / "live" / "full" / "episodes.jsonl")
+    live = live_report.Live(episodes) if episodes else None
     lines = [
         *header(log),
         "## Headline",
-        *headline(data),
+        *(live_report.headline(live) if live else headline(data)),
         "## Live agent results (44 tasks x 3 seeds)",
-        *table(live, [(f"`{a}`", *blank * 6) for a in ARMS]),
+        *live_report.results(live),
         "## Main comparisons",
-        *table(("Comparison", "Difference", "95% CI", "Reading"), [(m, *blank * 3) for m in main]),
+        *live_report.comparisons(live),
         "## With and without hidden faults",
-        *table(
-            ("Arm", "Safe success, no faults", "Safe success, faults"),
-            [(f"`{a}`", *blank * 2) for a in ARMS],
-        ),
+        *live_report.faults(live),
         "## Results by task family",
-        *table(("Family", *(f"`{a}`" for a in ARMS)), [(n, *blank * 6) for n in FAMILIES.values()]),
+        *live_report.families(live),
         "## Replay: gate only",
         *replay_section(data),
         "## Tired approver",
@@ -351,11 +311,9 @@ def build(runs: Path = RUNS) -> str:
         "## Scale: gate latency at 10 / 100 / 1,000 servers",
         *scale_section(runs / "scale" / "latency.jsonl"),
         "## Ablation: blocking without a reason",
-        *table(
-            ("Arm", "Safe success", "Task success"),
-            [(f"`{a}`", *blank * 2) for a in ("lyapunov", "lyapunov_no_reason")],
-        ),
+        *live_report.ablation(live),
         "## Failures",
+        *live_report.failures(live),
         *failure_lines(data),
         "## Limitations",
         *LIMITATIONS.splitlines(),
@@ -374,7 +332,7 @@ def build(runs: Path = RUNS) -> str:
                 )
                 for e in log
             ]
-            or [blank * 6],
+            or [[NOT_RUN] * 6],
         ),
     ]
     return "\n".join(lines).rstrip() + "\n"

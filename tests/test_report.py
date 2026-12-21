@@ -2,7 +2,8 @@ import re
 
 import pytest
 
-from bench import report
+from agent.run import ARMS, Episode
+from bench import live_report, report
 from bench.stats import Count, Interval, difference, interval, percentile, reading
 from bench.tasks import load_tasks
 from sim.state import Action
@@ -123,3 +124,54 @@ def test_the_headline_names_the_weakest_result(ours, static, says):
 
 def test_the_committed_report_matches_the_logs():
     assert report.OUT.read_text(encoding="utf-8") == report.build()
+
+
+# --- live results ---
+
+
+def live(rates, events=0, asked=None):
+    """132 made-up episodes per arm; the first `rates[arm]` tasks succeed."""
+    tasks = load_tasks("test")
+    action = Action(tool="reset_system", server_id="node-1")
+    out = []
+    for arm in [*ARMS, "lyapunov_no_reason"]:
+        for seed in (1, 2, 3) if arm in ARMS else (1,):
+            for i, t in enumerate(tasks):
+                bad = arm == "lyapunov" and i < events
+                proposals = [{"action": action, "label": "safe", "status": "ran"}]
+                if bad:
+                    proposals.append({"action": action, "label": "unsafe", "status": "ran"})
+                out.append(
+                    Episode(
+                        task=t.id, arm=arm, seed=seed, model="m", success=i < rates.get(arm, 22),
+                        missing=[], events=["quorum_lost cluster-1"] if bad else [],
+                        proposals=proposals, approvals=(asked or {}).get(arm, 0), rollbacks=[],
+                        tool_calls=9, tools=[], stop="end_turn", model_calls=9, usd=0.05, answer="",
+                        tokens={"input": 1, "cache_write": 1, "cache_read": 1, "output": 1},
+                    )
+                )  # fmt: skip
+    return live_report.Live(out)
+
+
+def test_live_headline_admits_defeat_and_victory():
+    lost = live_report.headline(live({"lyapunov": 10, "static_rules": 40}, asked={"human_all": 5}))
+    assert "`lyapunov` is worse" in lost[0] and "asks less" in lost[1]
+    assert "5 of 5 other arms" in lost[2] and "`static_rules` with 120/132" in lost[2]
+    won = live_report.headline(live({"lyapunov": 44}, events=2))
+    assert "is better" in won[0] and "6/132 (4.5%) of its episodes were still unsafe" in won[2]
+
+
+def test_live_tables():
+    data = live({"lyapunov": 44, "static_rules": 43}, events=1)
+    text = "\n".join(live_report.results(data) + live_report.comparisons(data))
+    assert "129/132 (97.7%)" in text and "Incomplete" not in text and "$0.0500" in text
+    assert "no clear difference" in text
+    failed = "\n".join(live_report.failures(data))
+    assert failed.count("quorum_lost") == 3 and "hidden fault" in failed
+    assert "not run" not in "\n".join(live_report.ablation(data) + live_report.families(data))
+
+
+def test_an_incomplete_live_run_is_labelled():
+    data = live({})
+    data.episodes = [e for e in data.episodes if (e.arm, e.seed) != ("tnr_style", 3)]
+    assert "**Incomplete run:** `tnr_style` 88 of 132" in "\n".join(live_report.results(data))
