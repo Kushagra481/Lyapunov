@@ -15,8 +15,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FROZEN = ROOT / "runs" / "FROZEN.json"
-# Everything that can change a decision of the gate.
-PATTERNS = ("lyapunov/*.py", "lyapunov/policy.yaml", "lyapunov/mappings/*.yaml", "sim/*.py")
+# The gate, the baselines, the tasks, and what judges them.
+PATTERNS = (
+    "lyapunov/*.py",
+    "lyapunov/policy.yaml",
+    "lyapunov/mappings/*.yaml",
+    "sim/*.py",
+    "agent/arms.py",
+    "bench/oracle.py",
+    "bench/human.py",
+    "bench/tasks/*.py",
+)
 
 
 class NotFrozen(Exception):

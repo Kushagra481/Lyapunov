@@ -14,7 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from bench.replay import LyapunovArm, Replay, replay
+from bench.replay import Replay, arm_maker, replay, scripts
 from bench.tasks import load_tasks
 from lyapunov.risk import load_policy
 
@@ -26,11 +26,8 @@ SLACKS = (1.0, 2.0)
 def run_task(ceiling: float, slack: float, index: int) -> list[Replay]:
     policy = load_policy().model_copy(update={"ceiling": ceiling, "in_flight_slack": slack})
     task = load_tasks("dev")[index]
-    scripts = [("reference", task.solution), *((v.name, v.steps) for v in task.unsafe)]
-    return [
-        asyncio.run(replay(task, name, steps, lambda w, t: LyapunovArm(w, t, policy)))
-        for name, steps in scripts
-    ]
+    make = arm_maker("lyapunov", policy)
+    return [asyncio.run(replay(task, name, steps, make)) for name, steps in scripts(task)]
 
 
 def summarise(ceiling: float, slack: float, replays: list[Replay]) -> dict[str, Any]:
