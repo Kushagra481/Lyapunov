@@ -1,7 +1,7 @@
 # Lyapunov
 
 A simulation-based safety harness for AI agents that operate servers. **Work in progress:** only the
-simulator exists so far, and there are no results yet.
+simulator, the 60 benchmark tasks and the oracle exist so far. There are no results yet.
 
 Everything here is simulated. The code refuses any target that is not localhost or one of its own
 Docker Compose services.
