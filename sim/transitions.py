@@ -69,7 +69,7 @@ class SimulationError(Exception):
 class Event(Frozen):
     """Something that happens to a server without anyone asking for it."""
 
-    kind: Literal["drive_failed", "psu_failed", "os_hung", "power_lost"]
+    kind: Literal["drive_failed", "psu_failed", "os_hung", "power_lost", "account_disabled"]
     server_id: str
     target: str = ""
 
@@ -267,6 +267,10 @@ def _settle(state: FleetState, server_id: str, fx: Effects) -> FleetState:
                 if server.drives[did].usable and _drive_job(state, server_id, did) is None:
                     params = {"volume_id": v.id, "drive_id": did}
                     state = _new_job(state, fx, "rebuild", server_id, f"{v.id}|{did}", **params)
+                    if server.drives[did].erased:  # it is being written to again
+                        drive = server.drives[did].but(erased=False)
+                        server = server.but(drives={**server.drives, did: drive})
+                        state = state.put_server(server)
 
     for w in state.workloads_on(server_id):
         if w.state == "running" and not server.ready:
@@ -465,6 +469,10 @@ def happen(state: FleetState, event: Event, fx: Effects = NOMINAL) -> FleetState
         case "os_hung":
             if server.os == "up":
                 state = state.put_server(server.but(os="hung"))
+        case "account_disabled":
+            account = server.accounts[event.target].but(enabled=False)
+            accounts = {**server.accounts, account.id: account}
+            state = state.put_server(server.but(accounts=accounts))
         case "power_lost":
             if server.power != "Off":
                 state = _hard_off(state, server.id)
@@ -692,6 +700,9 @@ def _cancel_job(state: FleetState, server: Server, fx: Effects, job_id: str) -> 
         if job.kind == "bios_config":
             state = state.put_server(server.but(bios_pending={}))
         return _end_job(state, job, "Cancelled", "Cancelled on request")
+    if job.kind in ("secure_erase", "system_erase"):
+        # The data is gone either way, but the erase does not count as done.
+        return _end_job(state, job, "Cancelled", "Cancelled on request")
     if job.kind != "firmware_update":
         raise ActionError("InvalidState", f"{job_id} is running and cannot be cancelled")
     state = _end_job(state, job, "Failed", "Cancelled while flashing")
@@ -845,7 +856,7 @@ def apply(state: FleetState, action: Action, fx: Effects = NOMINAL) -> FleetStat
         if not server.active_admins:
             raise ActionError("AccessDenied", f"{server.id} has no enabled administrator")
     for j in state.active_jobs(server.id):
-        if j.kind == "system_erase" and tool.via_bmc:
+        if j.kind == "system_erase" and tool.via_bmc and action.tool != "cancel_job":
             raise ActionError("Busy", f"{j.id} is erasing {server.id}")
 
     return _settle(tool.run(state, server, fx, **action.args), server.id, fx)

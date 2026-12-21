@@ -52,7 +52,7 @@ def reset(api, kind, node="node-1"):
 
 def test_every_link_leads_somewhere(world):
     server = world.state.servers["node-1"]
-    tree = build_tree(world.state, server, "")
+    tree = build_tree(world.state, server, "", 0)
 
     def links(body):
         if isinstance(body, dict):
@@ -182,7 +182,7 @@ def everything(world: World) -> str:
     api = TestClient(fleet_app(world))
     out = [api.get(f"/cluster/v1/{p}").text for p in ("clusters", "workloads", "nodes")]
     for sid, server in world.state.servers.items():
-        paths = build_tree(world.state, server, "")
+        paths = build_tree(world.state, server, "", 0)
         out += [api.get(f"/nodes/{sid}/redfish/v1/{p}").text for p in paths]
     return "\n".join(out)
 
@@ -200,12 +200,20 @@ def test_hidden_faults_do_not_show_in_the_api(world):
 
 def test_stale_bmc_reports_the_old_state_until_reset(world):
     event = Event(kind="drive_failed", server_id="node-1", target="Disk.Bay.0")
-    api = TestClient(fleet_app(World(world.state, [StaleState(event=event)])))
+    start = world.state.but(clock=90)
+    api = TestClient(fleet_app(World(start, [StaleState(event=event, as_of=20)])))
     drive = f"{NODE}/{STORAGE}/Drives/Disk.Bay.0"
+
+    def age():
+        times = api.get(f"{NODE}/{MANAGER}").json()["Oem"]["LyapunovSim"]
+        return times["ClockMinute"] - times["DataAsOfMinute"]
+
+    assert age() == 70
     assert api.get(drive).json()["Status"]["Health"] == "OK"
     api.post(f"{NODE}/{MANAGER}/Actions/Manager.Reset", json={"ResetType": "GracefulRestart"})
     wait(api, 5)
     assert api.get(drive).json()["Status"]["Health"] == "Critical"
+    assert age() == 0
 
 
 def test_bmc_app_over_real_http_with_a_root_only_client(world):

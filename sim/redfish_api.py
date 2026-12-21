@@ -124,7 +124,9 @@ def _event_log(s: Server) -> list[tuple[str, str]]:
     return out
 
 
-def build_tree(state: FleetState, s: Server, prefix: str) -> dict[str, dict[str, Any]]:
+def build_tree(
+    state: FleetState, s: Server, prefix: str, data_minute: int
+) -> dict[str, dict[str, Any]]:
     root = f"{prefix}/redfish/v1"
     tree: dict[str, dict[str, Any]] = {}
 
@@ -238,6 +240,7 @@ def build_tree(state: FleetState, s: Server, prefix: str) -> dict[str, dict[str,
         Status=_status("OK"),
         Actions=action(MANAGER, "Manager.Reset", ResetType=("GracefulRestart",)),
         Links={"Oem": {"Dell": {"DellLCService": link(LC), "Jobs": link(JOBS)}}},
+        Oem=ours(DataAsOfMinute=data_minute, ClockMinute=state.clock),
     )
     erase = action(LC, "DellLCService.SystemErase", Component=s.erase_components)
     add(LC, "Lifecycle Controller", Actions=erase)
@@ -526,11 +529,12 @@ def fleet_app(world: World) -> FastAPI:
         with world.lock:
             state = world.reported()
             truth = world.state.servers.get(sid)
+            data_minute = world.data_minute(sid)
         if truth is None:
             raise ActionError("NotFound", f"No server '{sid}'")
         if truth.bmc != "ok":
             raise ActionError("Unavailable", f"The BMC of {sid} is not answering")
-        tree = build_tree(state, state.servers[sid], prefix)
+        tree = build_tree(state, state.servers[sid], prefix, data_minute)
         body = tree.get(slug(path.strip("/")))
         if body is None:
             raise ActionError("NotFound", f"No resource '{path}'")

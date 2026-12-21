@@ -46,12 +46,13 @@ class NoBoot(Frozen):
 class StaleState(Frozen):
     """Something already happened, but the BMC keeps reporting the state from before it.
 
-    Ends at `until`, or as soon as the BMC is reset.
+    Ends at `until`, or as soon as the BMC is reset. The BMC does say how old its data is.
     """
 
     kind: Literal["stale_state"] = "stale_state"
     event: Event
-    until: int = 60
+    as_of: int = 0
+    until: int | None = None
 
 
 class JobHangs(Frozen):

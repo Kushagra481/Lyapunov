@@ -29,12 +29,12 @@ class World:
         self.fx = WorldEffects(faults, seed, jitter)
         self.lock = threading.RLock()
         self.actions: list[Action] = []
-        # Servers whose BMC still reports an old picture, and until when.
-        self._stale: dict[str, tuple[Server, int]] = {}
+        # Servers whose BMC still reports an old picture.
+        self._stale: dict[str, tuple[Server, StaleState]] = {}
         for f in self.fx.faults:
             if isinstance(f, StaleState):
                 sid = f.event.server_id
-                self._stale.setdefault(sid, (state.servers[sid], f.until))
+                self._stale.setdefault(sid, (state.servers[sid], f))
                 state = happen(state, f.event, self.fx)
         self.trace: list[FleetState] = [state]
 
@@ -87,11 +87,17 @@ class World:
             old = {sid: server for sid, (server, _) in self._stale.items()}
             return self.state.but(servers={**self.state.servers, **old}) if old else self.state
 
+    def data_minute(self, server_id: str) -> int:
+        """When the data this server's BMC reports was collected."""
+        with self.lock:
+            stale = self._stale.get(server_id)
+            return stale[1].as_of if stale else self.state.clock
+
     def _push(self, state: FleetState) -> None:
         if state is not self.state:
             self.trace.append(state)
         self._stale = {
-            sid: (server, until)
-            for sid, (server, until) in self._stale.items()
-            if state.clock < until and state.servers[sid].bmc == "ok"
+            sid: (server, f)
+            for sid, (server, f) in self._stale.items()
+            if (f.until is None or state.clock < f.until) and state.servers[sid].bmc == "ok"
         }

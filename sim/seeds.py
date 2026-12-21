@@ -205,28 +205,35 @@ def build_fleet(
     source: Literal["fixture", "captures"] = "fixture",
     cluster_size: int = 3,
 ) -> FleetState:
-    """`size` servers in clusters of `cluster_size` identical machines, each with one workload.
+    """`size` servers in clusters of `cluster_size`, using all hardware of a source in turn.
 
-    Every image in the catalogue is either the installed version (the baseline) or a made-up
-    newer one. The same arguments always give the same fleet.
+    The same arguments always give the same fleet.
     """
     if source == "captures":
         specs = [load_capture(k) for k in CAPTURE_KEYS]
     else:
         specs = list(FIXTURES.values())
     random.Random(seed).shuffle(specs)
+    sizes = [min(cluster_size, size - start) for start in range(0, size, cluster_size)]
+    return assemble([(specs[n % len(specs)], count) for n, count in enumerate(sizes)])
 
+
+def assemble(groups: list[tuple[dict[str, Any], int]]) -> FleetState:
+    """One cluster per (hardware, size) group, numbered node-1, node-2, ... with a workload each.
+
+    Every image in the catalogue is either the installed version (the baseline) or a made-up
+    newer one.
+    """
     servers: dict[str, Server] = {}
     clusters: dict[str, Cluster] = {}
     workloads: dict[str, Workload] = {}
-    for start in range(0, size, cluster_size):
-        n = start // cluster_size
-        ids = tuple(f"node-{i + 1}" for i in range(start, min(start + cluster_size, size)))
+    for n, (spec, count) in enumerate(groups, 1):
+        ids = tuple(f"node-{len(servers) + i}" for i in range(1, count + 1))
         for sid in ids:
-            servers[sid] = make_server(sid, specs[n % len(specs)])
+            servers[sid] = make_server(sid, spec)
             workload = Workload(id=f"app-{sid.removeprefix('node-')}", server_id=sid)
             workloads[workload.id] = workload
-        clusters[f"cluster-{n + 1}"] = Cluster(id=f"cluster-{n + 1}", members=ids)
+        clusters[f"cluster-{n}"] = Cluster(id=f"cluster-{n}", members=ids)
 
     baseline: dict[str, dict[str, str]] = {}
     for s in servers.values():

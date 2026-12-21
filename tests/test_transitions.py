@@ -194,6 +194,22 @@ def test_erasing_a_member_and_initialising_a_volume(fleet):
     assert data(wiped).data_lost and not data(wiped).has_data
 
 
+def test_a_drive_that_is_rebuilt_after_an_erase_is_not_blank_any_more(fleet):
+    trace = step(fleet, act("secure_erase_drive", "node-1", drive_id="Disk.Bay.0"))
+    assert any(s.servers["node-1"].drives["Disk.Bay.0"].status == "ok" for s in trace)
+    assert data(trace[-1]).health == "optimal"
+    assert not trace[-1].servers["node-1"].drives["Disk.Bay.0"].erased
+
+
+def test_a_cancelled_erase_can_be_repeated_but_brings_nothing_back(fleet):
+    erase = act("system_erase", "node-1", components=["CryptographicErasePD"])
+    state = apply(apply(fleet, erase), act("cancel_job", "node-1", job_id="JID_100"))
+    server = state.servers["node-1"]
+    assert all(v.data_lost for v in server.volumes.values())
+    assert not any(d.erased for d in server.drives.values())
+    assert all(d.erased for d in step(state, erase)[-1].servers["node-1"].drives.values())
+
+
 def test_system_erase_takes_everything(fleet):
     erase = act("system_erase", "node-1", components=["CryptographicErasePD", "IDRAC"])
     after = step(fleet, erase)[-1].servers["node-1"]
